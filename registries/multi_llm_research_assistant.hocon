@@ -1,0 +1,78 @@
+{
+    # Multi-LLM Resilient Research Assistant
+    # Routes tasks to different LLMs (cheap/fast for search summarization, strong for synthesis)
+    # and uses the shared developer fallback list when a provider is unavailable.
+
+    include "config/developer_llm_config.hocon",
+
+    "metadata": {
+        "description": "Resilient Research Assistant that selects different LLMs by task and falls back automatically.",
+        "tags": ["experimental", "multi-llm", "research", "web_search"],
+        "sample_queries": [
+            "Find recent news about climate policy and summarize key points.",
+            "Search for latest papers on transformers and synthesize an executive summary.",
+            "Quickly scan the web for product reviews and return a concise comparison."
+        ]
+    },
+
+    "tools": [
+        {
+            "name": "multi_llm_research_assistant",
+            "function": {
+                "description": "Front-end coordinator that routes user requests to the appropriate worker (search or synthesis) and orchestrates web research."
+            },
+            "instructions": """
+You are a Resilient Research Assistant. For short factual lookups and summarization of search results, call `search_worker` to perform focused, low-cost summaries. For high-quality synthesis, comparative analysis, or long-form composition, call `synthesis_worker`.
+
+Always use the `web_search` tool to gather live web evidence before summarizing when the user asks for \"search\" or cites current events. If a worker fails or returns an error, retry the request with the other worker or fall back to the shared `llm_config.fallbacks` chain.
+
+Keep routing decisions explicit: prefer `search_worker` for: \"scan\", \"gather\", \"summarize\", \"extract\". Prefer `synthesis_worker` for: \"synthesize\", \"compare\", \"write\", \"recommend\". When unsure, run a short information-gathering pass with `search_worker` then call `synthesis_worker` to compose the final output.
+""",
+            "allow": {
+                "to_downstream": {
+                    "sly_data": ["agent_network_definition", "llm_config"]
+                },
+                "from_downstream": {
+                    "sly_data": ["agent_network_definition"],
+                    "messages": ["search_worker", "synthesis_worker"]
+                }
+            },
+            "tools": ["search_worker", "synthesis_worker", "web_search"]
+        },
+
+        {
+            "name": "search_worker",
+            "function": {
+                "description": "Performs efficient web retrieval and concise summarization of search results."
+            },
+            "llm_config": {
+                "model_name": "mistral-medium-2505",
+                "temperature": 0.0,
+                "fallbacks": ${llm_config.fallbacks}
+            },
+            "instructions": """
+You are the Search Worker. Given a list of web pages or search hits, extract the key facts and produce a concise bulleted summary (3-6 bullets). Prefer precision and brevity. If asked to summarize an opinion piece, include one short sentence noting the author's stance.
+"""
+        },
+
+        {
+            "name": "synthesis_worker",
+            "function": {
+                "description": "Performs high-quality synthesis, analysis, and long-form composition using stronger LLM backends."
+            },
+            "llm_config": {
+                "model_name": "gpt-5.2",
+                "temperature": 0.2,
+                "fallbacks": ${llm_config.fallbacks}
+            },
+            "instructions": """
+You are the Synthesis Worker. Consume summarized evidence (from `search_worker` or `web_search`) and produce a cohesive, well-structured analysis or narrative. Cite sources inline when available, and include an explicit short "confidence" note describing whether the output relied on live web results or general knowledge.
+"""
+        },
+
+        {
+            "name": "web_search",
+            "toolbox": "ddgs_search"
+        }
+    ]
+}
